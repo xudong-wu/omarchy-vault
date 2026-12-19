@@ -1,0 +1,22 @@
+Omarchy Vault full-system file recovery
+
+Choose a trusted Linux rescue system with Restic, SFTP, Btrfs, EFI and encryption tools.
+Obtain the repository password and server access independently of the failed machine.
+Verify the server identity and repository ID. Inspect a dated snapshot before restoring.
+
+Use disk-layout.sfdisk, devices.json, mounts.json, subvolumes.txt and boot-entries.txt
+as references. Confirm the target drive and rebuild its partitions and encryption on
+a spare disk. Mount the new root and home subvolumes and the EFI filesystem at the
+correct paths under an empty target directory. Recreate the other mount points and
+subvolumes before restoring to the target as root. Use Restic restore with --verify.
+
+Check fstab, disk and encryption identifiers, root flags, boot entries, initramfs,
+kernel command line and any swap or hibernation configuration. Rebuild the bootloader
+and the initramfs for the new drive. Recreate omitted directories with appropriate
+permissions. Disable omarchy-vault.service in the recovered installation until the
+server, host key, profile and backup credentials have been independently confirmed.
+
+The snapshot contains files. It omits the partition table as raw sectors, encryption
+headers and firmware state. Other exclusions include caches, swap, old snapshots,
+logs, trash, external mounts, Vault credentials and Vault runtime state.
+Test a complete restore on separate hardware before relying on rapid replacement.

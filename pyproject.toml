@@ -1,0 +1,7 @@
+[tool.ruff]
+line-length = 105
+target-version = "py311"
+extend-include = ["engine/ctl"]
+
+[tool.ruff.lint]
+extend-select = ["I"]

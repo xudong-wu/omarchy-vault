@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "xudong-wu.vault",
+  "name": "Omarchy Vault",
+  "version": "0.1.0",
+  "author": "xudong-wu",
+  "description": "Verified Restic backups for Omarchy with live progress, history and network controls.",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "PanelEntry.qml"
+  },
+  "barWidget": {
+    "displayName": "Omarchy Vault",
+    "description": "Check the last backup, schedule a run or set mobile data preferences.",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

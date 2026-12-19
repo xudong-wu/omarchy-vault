@@ -1,0 +1,49 @@
+[Unit]
+Description=Omarchy Vault verified Restic backup service
+After=local-fs.target NetworkManager.service tailscaled.service
+Wants=NetworkManager.service
+RequiresMountsFor=/home /boot
+StartLimitIntervalSec=5min
+StartLimitBurst=4
+
+[Service]
+Type=exec
+Environment=PATH=/usr/bin LC_ALL=C.UTF-8
+UMask=0077
+RuntimeDirectory=omarchy-vault
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=restart
+StateDirectory=omarchy-vault
+StateDirectoryMode=0700
+CacheDirectory=omarchy-vault
+CacheDirectoryMode=0700
+ExecStartPre=/usr/bin/python3 -I -B /usr/local/lib/omarchy-vault/worker.py recover
+ExecStart=/usr/bin/python3 -I -B -u /usr/local/lib/omarchy-vault/controller.py
+ExecStopPost=/usr/bin/python3 -I -B /usr/local/lib/omarchy-vault/worker.py recover
+Restart=on-failure
+RestartSec=30s
+KillMode=mixed
+TimeoutStartSec=100s
+TimeoutStopSec=150s
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+CPUWeight=20
+IOWeight=20
+MemoryHigh=1250M
+TasksMax=128
+NoNewPrivileges=yes
+ProtectHome=read-only
+ProtectSystem=full
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+PrivateTmp=yes
+PrivateMounts=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictRealtime=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

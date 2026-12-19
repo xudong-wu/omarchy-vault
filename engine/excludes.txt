@@ -1,0 +1,47 @@
+# Swap and system caches, including the pacman package cache
+/swap/swapfile
+/var/cache
+/root/.cache
+/home/*/.cache
+
+# Generated application caches. Keep source directories called cache.
+/home/*/.config/**/Cache
+/home/*/.config/**/Code Cache
+/home/*/.config/**/GPUCache
+/home/*/.config/**/CacheStorage
+/home/*/.config/**/Shared Dictionary/cache
+/home/*/.config/chromium/GPUPersistentCache
+/home/*/.codex/cache
+/home/*/.codex/plugins/cache
+/home/*/.kimi-code/cache
+/home/*/.gemini/antigravity-cli/cache
+__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache
+
+# Explicit system exclusions in addition to filesystem boundaries.
+/dev
+/proc
+/sys
+/run
+/tmp
+/var/tmp
+/var/log
+/mnt
+/media
+/lost+found
+/.snapshots
+/swap
+/home/*/.local/share/Trash
+/root/.local/share/Trash
+/home/*/.snapshots
+
+/home/*/.config/chromium/component_crx_cache
+/home/*/.config/chromium/extensions_crx_cache
+
+# The worker also excludes the configured credentials directory.
+/.omarchy-vault-staging
+/etc/omarchy-vault
+/var/lib/omarchy-vault
+/home/*/.local/state/omarchy-vault

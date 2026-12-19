@@ -1,0 +1,63 @@
+#!/usr/bin/python3 -I
+"""Small nonprivileged client for Omarchy Vault controls."""
+
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+
+def request(args):
+    if args in (["start"], ["cancel"], ["status"]):
+        return dict(op=args[0])
+    if len(args) == 3 and args[0] == "set":
+        key, value = args[1:]
+        if key in ("enabled", "cellular", "acOnly") and value in ("true", "false"):
+            value = value == "true"
+        elif (
+            key in ("hours", "limit", "alert")
+            and value.isascii()
+            and value.isdigit()
+            and len(value) <= 5
+        ):
+            value = int(value)
+        else:
+            raise ValueError
+        return dict(op="set", key=key, value=value)
+    raise ValueError
+
+
+def main():
+    try:
+        if sys.argv[1:] == ["guide"] and os.geteuid() != 0:
+            guide = Path.home() / ".local/state/omarchy-vault/RECOVERY.md"
+            if not guide.is_file():
+                guide = Path(__file__).resolve().parent / "RECOVERY.md"
+            os.execl("/usr/bin/xdg-open", "xdg-open", str(guide))
+        req = request(sys.argv[1:] or ["status"])
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(4)
+            sock.connect("/run/omarchy-vault/control.sock")
+            sock.sendall(json.dumps(req).encode() + b"\n")
+            result = sock.makefile("rb").readline(48)
+            if result != b"ok\n":
+                print("busy" if result == b"busy\n" else "invalid")
+                return 2
+        if req["op"] == "status":
+            print(Path("/run/omarchy-vault/status.json").read_text(), end="")
+        else:
+            print("ok")
+        return 0
+    except (OSError, TimeoutError):
+        print("unavailable")
+        return 3
+    except ValueError:
+        print(
+            "Usage: ctl status | guide | start | cancel | set enabled|hours|acOnly|cellular|limit|alert VALUE"
+        )
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
