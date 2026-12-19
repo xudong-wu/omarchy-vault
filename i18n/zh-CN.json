@@ -119,5 +119,8 @@
   "setup": "打开设置指南",
   "tested": {
     "other": "已恢复并验证 %1 个样本文件"
-  }
+  },
+  "status.recorded": "已有备份记录",
+  "shortSize": "大小",
+  "shortAdded": "新增"
 }

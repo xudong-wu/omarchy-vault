@@ -24,6 +24,8 @@ from vault_config import CACHE, DATA, FILES, LIB, RUN, load
 PROFILE = None
 MOBILE = RUN / "mobile.json"
 MARKER = DATA / "staging"
+SOURCE = Path("/")
+PACKAGE_LOCK = Path("/var/lib/pacman/db.lck")
 STAGE = Path("/.omarchy-vault-staging")
 ROOT = STAGE / "root"
 META_NAME = Path("/.omarchy-vault-recovery")
@@ -99,6 +101,7 @@ def credential(name, dest):
         st = os.fstat(f.fileno())
         require(
             stat.S_ISREG(st.st_mode)
+            and st.st_nlink == 1
             and st.st_uid == PROFILE.uid
             and not st.st_mode & 0o077
             and 0 < st.st_size < 16384,
@@ -306,7 +309,7 @@ def layout():
             ).split("\0")
         ) - {""}
         require(not found - known, "layout")
-    require(not Path("/var/lib/pacman/db.lck").exists(), "maintenance")
+    require(not PACKAGE_LOCK.exists(), "maintenance")
     require(all(shutil.disk_usage(p).free > 5 * GIB for p in ("/", "/var/cache")), "space")
     require(os.readlink("/proc/self/ns/mnt") != os.readlink("/proc/1/ns/mnt"), "layout")
 
@@ -405,11 +408,11 @@ def capture(stack):
     boot = tree_hash(efi)
     require(any(name.lower().endswith(".efi") for name in boot), "layout")
     (META / "boot-sha256.json").write_text(json.dumps(boot, sort_keys=True, indent=2))
-    require(not Path("/var/lib/pacman/db.lck").exists(), "maintenance")
+    require(not PACKAGE_LOCK.exists(), "maintenance")
     snap("/", ROOT)
     volumes = []
     for path, name in SUBVOLS:
-        source = Path("/") / path
+        source = SOURCE / path
         if name != "home" and (not source.exists() or source.lstat().st_ino != 256):
             continue
         require(source.is_dir() and source.resolve() == source and source.stat().st_ino == 256, "layout")
@@ -418,8 +421,8 @@ def capture(stack):
         bind(STAGE / name, ROOT / path, stack)
     bind(efi, ROOT / "boot", stack)
     require(
-        not Path("/var/lib/pacman/db.lck").exists()
-        and tree_hash(Path("/boot")) == boot
+        not PACKAGE_LOCK.exists()
+        and tree_hash(SOURCE / "boot") == boot
         and cmd("pacman", "-Q") == (META / "packages.txt").read_text(),
         "maintenance",
     )
@@ -478,6 +481,23 @@ def end_process(proc):
                 proc.wait()
 
 
+def exit_reason(rc, details, fallback):
+    if b"no space left" in details or b"quota exceeded" in details:
+        return "space"
+    if rc == 12 or any(
+        msg in details
+        for msg in (b"permission denied", b"wrong password", b"host key verification failed")
+    ):
+        return "credentials"
+    if rc == 11 or b"already locked" in details:
+        return "busy"
+    if rc == 10:
+        return "config"
+    if rc == 3 and fallback == "transfer":
+        return "incomplete"
+    return fallback
+
+
 class Session:
     def __init__(self, cfg, run):
         self.cfg, self.run = cfg, run
@@ -499,53 +519,55 @@ class Session:
     def call(self, args, code, timeout=180, cwd=None, on_line=None, cap=4 * 1024 * 1024):
         self.guard(True)
         deadline = time.monotonic() + timeout
-        # Keep paths and SSH diagnostics out of IPC and the desktop journal.
-        with tempfile.TemporaryFile(dir=self.run) as errors:
-            proc = subprocess.Popen(
-                self.client + args,
-                cwd=cwd,
-                start_new_session=True,
-                stdout=subprocess.PIPE,
-                stderr=errors,
-                stdin=subprocess.DEVNULL,
-            )
-            result = bytearray()
-            try:
-                while True:
-                    self.guard()
-                    require(time.monotonic() < deadline, "timeout")
-                    if not select.select([proc.stdout], [], [], 0.55)[0]:
-                        continue
-                    block = os.read(proc.stdout.fileno(), 262144)
+        # Drain both streams together. Only a bounded diagnostic fragment stays in memory.
+        proc = subprocess.Popen(
+            self.client + args,
+            cwd=cwd,
+            start_new_session=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+        )
+        result = bytearray()
+        details = bytearray()
+        streams = {proc.stdout, proc.stderr}
+        try:
+            while streams:
+                self.guard()
+                left = deadline - time.monotonic()
+                require(left > 0, "timeout")
+                for pipe in select.select(list(streams), [], [], min(left, 0.55))[0]:
+                    block = os.read(pipe.fileno(), 262144)
                     if not block:
-                        break
+                        streams.remove(pipe)
+                        continue
+                    if pipe is proc.stderr:
+                        if len(details) < 16384:
+                            details.extend(block[: 16384 - len(details)])
+                        continue
                     result.extend(block)
                     if on_line:
                         lines = result.split(b"\n")
                         result = lines.pop()
                         for line in lines:
+                            require(len(line) <= cap, code)
                             if line:
                                 on_line(line)
                     require(len(result) <= cap, code)
-                if on_line and result:
-                    on_line(result)
-                rc = proc.wait(timeout=10)
-                if rc != 0:
-                    errors.seek(0)
-                    details = errors.read(16384).lower()
-                    if b"no space left" in details or b"quota exceeded" in details:
-                        raise Problem("space")
-                    if b"permission denied" in details or b"wrong password" in details or rc == 12:
-                        raise Problem("credentials")
-                    if rc == 11 or b"already locked" in details:
-                        raise Problem("busy")
-                    if rc == 3 and code == "transfer":
-                        raise Problem("incomplete")
-                    raise Problem(code)
-                return bytes(result)
-            finally:
-                end_process(proc)
-                proc.stdout.close()
+            if on_line and result:
+                on_line(bytes(result))
+                result.clear()
+            try:
+                rc = proc.wait(timeout=min(10, max(0, deadline - time.monotonic())))
+            except subprocess.TimeoutExpired:
+                raise Problem("timeout") from None
+            if rc:
+                raise Problem(exit_reason(rc, details.lower(), code))
+            return bytes(result)
+        finally:
+            end_process(proc)
+            proc.stdout.close()
+            proc.stderr.close()
 
     def upload(self):
         summary = None
@@ -630,9 +652,19 @@ class Session:
             *(str(path) for path in PROFILE.exclude),
         }
 
+        excluded_prefixes = tuple(path + "/" for path in deny)
+
         def accept(line):
             path = json.loads(line).get("path")
-            require(path not in deny, "integrity")
+            if path is None:  # The first JSON record describes the snapshot itself.
+                return
+            require(
+                isinstance(path, str)
+                and path.startswith("/")
+                and path not in deny
+                and not path.startswith(excluded_prefixes),
+                "integrity",
+            )
             need.discard(path)
 
         self.call(["ls", "--json", sid], "integrity", timeout=600, on_line=accept)
@@ -755,8 +787,34 @@ def entry(s):
     )
 
 
+def clear_abandoned_sessions():
+    # After a hard stop, remove only our own tmpfs files. Never follow an unexpected link.
+    for directory in RUN.glob("session-*"):
+        require(re.fullmatch(r"session-[a-z0-9_]{8}", directory.name), "cleanup")
+        st = directory.lstat()
+        require(
+            stat.S_ISDIR(st.st_mode) and st.st_uid == os.geteuid() and not st.st_mode & 0o077, "cleanup"
+        )
+        files = list(directory.iterdir())
+        for item in files:
+            info = item.lstat()
+            require(
+                item.name in (*FILES, "excludes")
+                and stat.S_ISREG(info.st_mode)
+                and info.st_uid == os.geteuid(),
+                "cleanup",
+            )
+        for item in files:
+            item.unlink()
+        directory.rmdir()
+
+
 def recovery():
     failed = False
+    try:
+        clear_abandoned_sessions()
+    except (OSError, Problem):
+        failed = True
     for fn, flag in [(reconnect, MOBILE), (clean_stage, MARKER)]:
         if flag.exists():
             try:

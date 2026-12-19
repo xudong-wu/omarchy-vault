@@ -50,6 +50,7 @@ def main():
             item.is_symlink()
             or not (item.is_dir() if item == directory else item.is_file())
             or item.stat().st_uid != owner.pw_uid
+            or (item != directory and (item.stat().st_nlink != 1 or not 0 < item.stat().st_size < 16384))
             or item.stat().st_mode & 0o077
         ):
             raise SystemExit(f"Check ownership, permissions and file type for {item}")

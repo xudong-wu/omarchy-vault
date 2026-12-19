@@ -206,6 +206,23 @@ class Control(unittest.TestCase):
 
 class LocalIntegration(unittest.TestCase):
     def test_disposable_repo(self):
+        self.exercise_repo()
+
+    def test_disposable_sftp_repo(self):
+        # OpenSSH speaks SFTP over stdin/stdout. No SSH listener, sockets, NAS or personal keys.
+        server = next(
+            (
+                p
+                for p in (Path("/usr/lib/ssh/sftp-server"), Path("/usr/lib/openssh/sftp-server"))
+                if p.is_file()
+            ),
+            None,
+        )
+        if not server:
+            self.skipTest("OpenSSH sftp-server missing")
+        self.exercise_repo(server)
+
+    def exercise_repo(self, server=None):
         with tempfile.TemporaryDirectory() as tmp, contextlib.ExitStack() as stack:
             tmp = Path(tmp)
             run = tmp / "session"
@@ -234,6 +251,12 @@ class LocalIntegration(unittest.TestCase):
                 "home/demo/.config/omarchy/shell.json",
                 "home/demo/.cache/sample",
                 "home/demo/Documents/report.md",
+                "home/demo/Documents/日本語.txt",
+                "home/demo/Private/ignored.txt",
+                "home/demo/.config/Browser/Profile 1/Cache/file",
+                "home/demo/Documents/cache/keep.txt",
+                "home/demo/Documents/Report [1].md",
+                "home/demo/.local/share/omarchy-vault/known_hosts",
                 "home/demo/.local/share/omarchy-vault/id_ed25519",
                 "home/demo/.local/share/omarchy-vault/repository.pass",
                 "etc/omarchy-vault/profile.json",
@@ -260,9 +283,34 @@ class LocalIntegration(unittest.TestCase):
                 "--cache-dir",
                 str(cache),
             ]
-            subprocess.run(repo + ["init"], check=True, stdout=subprocess.DEVNULL)
+            if server:
+                repo[2] = "sftp:local:" + str(tmp / "restic")
+                repo.extend(["-o", "sftp.command=" + str(server)])
+            # Ignore ambient Restic variables, including the user's real repository and password.
+            stack.enter_context(
+                patch.dict(
+                    os.environ, {"PATH": "/usr/bin", "LC_ALL": "C.UTF-8", "HOME": str(tmp)}, clear=True
+                )
+            )
+            subprocess.run(
+                repo + ["init", "--repository-version", "2"],
+                check=True,
+                stdout=subprocess.DEVNULL,
+                timeout=60,
+            )
             rid = json.loads(subprocess.check_output(repo + ["cat", "config"]))["id"]
-            stack.enter_context(patch.object(w, "PROFILE", profile(repository_id=rid)))
+            stack.enter_context(
+                patch.object(
+                    w,
+                    "PROFILE",
+                    profile(
+                        repository_id=rid,
+                        exclude=["/home/demo/Private"],
+                        check_paths=["/home/demo/Documents/cache"],
+                        sample_files=["/home/demo/Documents/report.md"],
+                    ),
+                )
+            )
             stack.enter_context(patch.object(w, "credential"))
             stack.enter_context(patch.object(w, "capture", return_value=[p for p, _ in w.SUBVOLS]))
             stack.enter_context(patch.object(w, "clean_stage"))
@@ -287,6 +335,16 @@ class LocalIntegration(unittest.TestCase):
             self.assertIn("/home/demo/src/repo/cache/main.c", names)
             self.assertNotIn("id_ed25519", names)
             self.assertNotIn("profile.json", names)
+            self.assertNotIn("known_hosts", names)
+            self.assertNotIn("ignored.txt", names)
+            self.assertNotIn("Profile 1/Cache", names)
+            self.assertIn("Documents/cache/keep.txt", names)
+            self.assertIn("日本語.txt", names)
+            self.assertIn("Report [1].md", names)
+            self.assertEqual(
+                (stage / "verify/home/demo/Documents/report.md").read_bytes(),
+                (root / "home/demo/Documents/report.md").read_bytes(),
+            )
             self.assertNotIn("repository.pass", names)
             self.assertNotIn("/.cache/sample", names)
             self.assertNotIn("swapfile", names)
@@ -299,6 +357,18 @@ class LocalIntegration(unittest.TestCase):
             self.assertGreater(result2["last"]["unchanged"], 3)
             self.assertLess(result2["last"]["added"], result["last"]["added"])
             self.assertEqual(result2["last"]["changed"], 1)
+            self.assertEqual(result2["checked"], result["checked"])
+            self.assertEqual((stage / "verify/home/demo/Documents/report.md").read_text(), "updated")
+            self.assertNotEqual(
+                (stage / "verify1/home/demo/Documents/report.md").read_bytes(),
+                (stage / "verify/home/demo/Documents/report.md").read_bytes(),
+            )
+            # Retain both versions, then deliberately test the wrong one against today's source.
+            (stage / "verify").rename(stage / "verify2")
+            with self.assertRaisesRegex(w.Problem, "restore"):
+                session.verify(result["last"]["id"])
+            self.assertEqual((root / "home/demo/Documents/report.md").read_text(), "updated")
+            self.assertFalse(subprocess.check_output(repo + ["list", "locks"], timeout=30).strip())
             self.assertIn(result["last"]["id"], [r["id"] for r in result2["recent"]])
 
 

@@ -73,6 +73,54 @@ class Cadence(unittest.IsolatedAsyncioTestCase):
         self.app.wake.set()
         await asyncio.sleep(0.04)
 
+    async def cli(self, *args):
+        # Run the unmodified client against this test's temporary socket.
+        program = (
+            "import sys,runpy,pathlib; "
+            "module=runpy.run_path(sys.argv[1]); "
+            "module['main'].__globals__['RUN']=pathlib.Path(sys.argv[2]); "
+            "sys.argv=['ctl',*sys.argv[3:]]; sys.exit(module['main']())"
+        )
+        child = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-I",
+            "-B",
+            "-c",
+            program,
+            str(engine / "ctl"),
+            str(c.RUN),
+            *args,
+            stdout=asyncio.subprocess.PIPE,
+        )
+        raw, _ = await asyncio.wait_for(child.communicate(), 5)
+        return child.returncode, raw.decode().strip()
+
+    async def test_real_cli_round_trip(self):
+        code, raw = await self.cli("status")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(raw)["settings"], c.DEFAULTS)
+        self.assertEqual(await self.cli("set", "hours", "12"), (0, "ok"))
+        self.assertEqual(await self.cli("set", "cellular", "true"), (0, "ok"))
+        self.assertEqual(await self.cli("set", "limit", "2048"), (0, "ok"))
+        self.assertEqual(await self.cli("set", "alert", "50"), (0, "ok"))
+        self.assertEqual(await self.cli("set", "acOnly", "true"), (0, "ok"))
+        self.assertEqual(
+            json.loads((await self.cli())[1])["settings"],
+            dict(c.DEFAULTS, hours=12, cellular=True, limit=2048, alert=50, acOnly=True),
+        )
+        self.assertEqual(await self.cli("set", "hours", "2"), (2, "invalid"))
+        for args in (
+            ("set", "hours", "-1"),
+            ("set", "cellular", "1"),
+            ("set", "alert", "00300000"),
+            ("run", "other"),
+        ):
+            self.assertEqual((await self.cli(*args))[0], 1)
+        self.assertEqual(await self.cli("start"), (0, "ok"))
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(await self.cli("cancel"), (0, "ok"))
+        self.assertEqual(len(self.calls), 1)
+
     async def test_recurs_and_coalesces(self):
         await self.advance(21599)
         self.assertEqual(self.calls, [])

@@ -6,7 +6,7 @@ const app = path.resolve(__dirname, "..")
 const load = file => fs.readFileSync(path.join(app,file),"utf8")
 const M = vm.createContext({})
 vm.runInContext(load("Model.js"), M)
-const last={id:"ab12cd34".repeat(8),start:1735689500,end:1735689600,files:900,size:2**30}
+const last={id:"ab12cd34".repeat(8),start:1735689500,end:1735689600,files:900,size:2**30,samples:4}
 const settings={enabled:true,hours:6,cellular:false,limit:0,alert:0,acOnly:false}
 const raw={version:1,settings,last,recent:[last],progress:{percent:43},running:true,phase:"uploading"}
 const d=M.parse(JSON.stringify(raw))

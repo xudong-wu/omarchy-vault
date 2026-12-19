@@ -1,8 +1,13 @@
 # Omarchy Vault
 
-A native Omarchy bar widget and a local system service for encrypted Restic backups over SFTP. See when the last backup passed a restore test, how much storage it uses, and what will happen next.
+Verified Restic backups over SFTP, with a native Omarchy bar widget and a local system service. See when the last backup passed a restore test, how much storage it uses, and what will happen next.
 
-![Backup progress, storage and network controls with synthetic data](preview.png)
+<p>
+  <img src="preview.png" width="405" alt="Backup progress, storage and network controls in the light theme">
+  <img src="docs/history.png" width="340" alt="Expanded history showing restored sample files in the dark theme">
+</p>
+
+[Install](#installation) · [Recovery](RECOVERY.md) · [Run checks](#testing) · [Operations](docs/OPERATIONS.md)
 
 ## What you get
 
@@ -17,9 +22,9 @@ The widget includes English, Japanese and Simplified Chinese. It follows Omarchy
 
 ## Supported setup
 
-This early version targets Omarchy on Arch Linux with systemd, NetworkManager, UEFI, a Btrfs root and a separately mounted Btrfs `/home` on the same filesystem, and a FAT EFI partition mounted at `/boot`. Optional systemd machines and portables subvolumes are included. Review additional subvolumes and mounts before installing. The worker refuses unfamiliar nested subvolumes it detects. External filesystems are outside the backup scope.
+Vault targets Omarchy on Arch Linux with systemd, NetworkManager, UEFI, a Btrfs root and a separately mounted Btrfs `/home` on the same filesystem, and a FAT EFI partition mounted at `/boot`. Optional systemd machines and portables subvolumes are included. Review additional subvolumes and mounts before installing. The worker refuses unfamiliar nested subvolumes it detects. External filesystems are outside the backup scope.
 
-Use an existing **Restic v2** repository over SFTP with an independently verified SSH host key and a dedicated public-key login. A Tailscale profile can require a direct peer route through `tailscale0`. Other SFTP servers can use ordinary DNS or IPv4. Use a separate repository per machine or a unique snapshot hostname. Tested with Restic 0.20.0 and Omarchy 4.6.1. Requires Python 3.11 or newer.
+Use an existing **Restic v2** repository over SFTP with an independently verified SSH host key and a dedicated public-key login. A Tailscale profile can require an online peer and a route through `tailscale0`. Other SFTP servers can use ordinary DNS or IPv4. Use a separate repository per machine or a unique snapshot hostname. Tested with Restic 0.20.0 and Omarchy 4.6.1. Requires Python 3.11 or newer.
 
 This is a file-level backup. Review the [recovery guide](RECOVERY.md) and rehearse a restore before relying on hardware replacement. Live databases may need application-specific exports.
 
@@ -49,9 +54,11 @@ Record the full repository ID from `restic cat config` on a trusted client. Conf
 
 ### 2. Prepare and install the service
 
-Run these commands in a reviewed checkout of this repository. The first two commands are offline.
+Clone and review the source before running the local setup tools. They never initiate a backup.
 
 ```bash
+git clone https://github.com/xudong-wu/omarchy-vault.git
+cd omarchy-vault
 python3 -I -B configure.py
 profile="$HOME/.local/state/omarchy-vault/profile.json"
 python3 -I -B install.py --check "$profile"
@@ -68,13 +75,13 @@ sudo /usr/bin/python3 -I -B install.py "$profile"
 
 ### 3. Add the widget
 
-From the Git checkout, install the committed version into Omarchy’s plugin directory.
+Install the widget from GitHub. Its Omarchy ID is `xudong.vault`.
 
 ```bash
-omarchy plugin add "$PWD" --enable
+omarchy plugin add https://github.com/xudong-wu/omarchy-vault.git --enable
 ```
 
-Use the bar editor to move it. Click the database icon for the overview, or right-click for settings. Keys `1`, `2` and `3` switch tabs. Use arrows and Enter to select a control, `B` for a manual backup and Escape to return. Stopping a job requires confirmation.
+Use the bar editor to move it. If replacing an earlier preview with a different widget ID, remove the old bar entry after confirming the new one. Leave the existing service and profile in place. Click the database icon for the overview, or right-click for settings. Keys `1`, `2` and `3` switch tabs. Use arrows and Enter to select a control, `B` for a manual backup and Escape to return. Stopping a job requires confirmation.
 
 ## Reading the panel
 
@@ -82,7 +89,7 @@ Use the bar editor to move it. Click the database icon for the overview, or righ
 
 The next run is due one interval after the last successful snapshot ended. Scheduling changes apply immediately. Network and power restrictions also apply to manual runs. Vault checks both default route families and rechecks policy during transfers. A carrier switch or hotspot can be hard to recognize. Mark phone hotspots as metered in NetworkManager. A transfer interrupted by a network change can be retried later.
 
-Open a history row for the snapshot ID, file counts and duration. Verified sample counts appear when recorded locally. History can include older snapshots for which Vault has no local verification record.
+Open a history row for the snapshot ID, file counts and duration. Verified sample counts appear when recorded locally. Older snapshots can appear without a local verification record. “Backup recorded” means Vault lacks a recorded restore test for that entry.
 
 ## Data and access
 
@@ -108,26 +115,33 @@ journalctl -u omarchy-vault.service -n 40
 
 ## Updates and removal
 
-Update the reviewed source checkout, repeat the service checks and installation with the existing profile while idle, then run `omarchy plugin update xudong-wu.vault`. The service and the widget have separate installation steps. A profile pointing to a different owner, hostname or repository cannot silently adopt unrelated history.
+Update the reviewed source checkout, repeat the service checks and installation with the existing profile while idle, then run `omarchy plugin update xudong.vault`. The service and the widget have separate installation steps. A profile pointing to a different owner, hostname or repository cannot silently adopt unrelated history.
 
 To retire the installation, wait for the backup to finish, then run the following. The service stays installed but disabled. Removing the widget deletes its plugin checkout. The local profile, backup credentials, history and remote snapshots are retained.
 
 ```bash
 sudo systemctl disable --now omarchy-vault.service
-omarchy plugin remove xudong-wu.vault
+omarchy plugin remove xudong.vault
 ```
 
-## Development
+## Testing
+
+Run the following from a checkout as a regular user. The first command requires Node.js, Restic, the OpenSSH SFTP server binary, Python, systemd and Omarchy. Use the second command to exercise the actual QML renderer with light and dark themes.
 
 ```bash
-python3 -I -B -m unittest discover -s tests -v
-node tests/model-test.js
-omarchy plugin validate .
-python3 -I -B tests/render.py en ja zh-CN
-omarchy agent look plugin "$PWD"
+python3 -I -B tests/check.py
+python3 -I -B tests/check.py --render
 ```
 
-The Python suite runs unprivileged. It uses a temporary Unix socket and a disposable local Restic repository for two backups and sample restores. The renderer exercises the panel with synthetic data and disconnected controls. Keep real profiles, credentials, backup history and personal screenshots outside the repository.
+The suite starts no network listener. It uses private temporary directories, an isolated Unix socket and disposable repositories with local and SFTP transports. It deliberately attempts a mismatched restore, exercises interruption and rollback, and compares UI settings with the service protocol. The renderer tests keyboard actions and checks for clipped text in 14 states, three languages and two layouts. All published screenshots use synthetic data.
+
+After installing both parts from the same version, run the read-only smoke test.
+
+```bash
+python3 -I -B tests/check.py --installed
+```
+
+See [the release checklist](docs/OPERATIONS.md#release-checklist) for optional coverage and hardware checks. Keep real profiles, keys, logs and personal screenshots outside the repository.
 
 ## License
 

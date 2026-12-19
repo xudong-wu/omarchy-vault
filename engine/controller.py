@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import signal
 import socket
 import struct
@@ -131,6 +132,55 @@ def initial(last=None):
     }
 
 
+# Only these fields cross into the group-readable status file.
+PUBLIC_FIELDS = frozenset(initial())
+SNAPSHOT_METRICS = ("start", "end", "size", "added", "files", "changed", "new", "unchanged", "samples")
+
+
+def metric(value):
+    return type(value) is int and 0 <= value <= 2**53 - 1
+
+
+def snapshot_view(record):
+    if (
+        type(record) is not dict
+        or type(record.get("id")) is not str
+        or not re.fullmatch("[a-f0-9]{64}", record["id"])
+    ):
+        raise ValueError("Invalid snapshot ID")
+    out = {"id": record["id"]}
+    for key in SNAPSHOT_METRICS:
+        value = record.get(key, 0)
+        if not metric(value):
+            raise ValueError("Invalid snapshot metric")
+        out[key] = value
+    if not (0 < out["start"] <= out["end"] and out["size"] and out["files"]):
+        raise ValueError("Incomplete snapshot metrics")
+    return out
+
+
+def verified_result(result):
+    # Never turn an incomplete worker message into a successful run.
+    try:
+        latest = snapshot_view(result.get("last"))
+        count = result.get("count")
+        recent = result.get("recent")
+        if not (
+            latest["samples"]
+            and metric(count)
+            and type(recent) is list
+            and 1 <= len(recent) <= min(count, 10)
+        ):
+            return False
+        history = [snapshot_view(row) for row in recent]
+        if not any(row["id"] == latest["id"] for row in history):
+            return False
+        result.update(last=latest, recent=history)
+        return all(metric(result.get(key, 0)) for key in ("stored", "checked"))
+    except (ValueError, TypeError):
+        return False
+
+
 class Controller:
     def __init__(self, profile):
         self.profile = profile
@@ -155,15 +205,26 @@ class Controller:
         self.progress = {}
         self.child = self.task = None
         self.cancel_reason = ""
+        self.persistence_error = False
         self.wake = asyncio.Event()
         self.quit = asyncio.Event()
 
     def publish(self, save=False):
+        try:
+            self._publish(save)
+        except (OSError, ValueError):
+            # Exit through the normal shutdown path. systemd restarts us from the last atomic write.
+            self.persistence_error = True
+            self.quit.set()
+            self.wake.set()
+            raise
+
+    def _publish(self, save):
         if save:
             write_json(STATE, self.s)
         s = self.s
         view = dict(
-            s,
+            {field: s[field] for field in PUBLIC_FIELDS},
             version=1,
             updated=now(),
             next=due_at(s),
@@ -173,7 +234,8 @@ class Controller:
             via=self.via,
             progress=self.progress,
         )
-        view.pop("identity")
+        view["last"] = snapshot_view(s["last"]) if s["last"] else None
+        view["recent"] = [snapshot_view(row) for row in s["recent"][:10]]
         view.update(source=self.profile.source, destination=self.profile.destination)
         write_json(STATUS, view, group=self.profile.gid)
 
@@ -188,12 +250,14 @@ class Controller:
                 self.child.terminate()
 
     def command(self, req):
+        if self.quit.is_set():
+            return "busy"
         if type(req) is not dict:
             return "invalid"
         if req == {"op": "status"}:
             return "ok"
         if req == {"op": "start"}:
-            if self.busy or self.quit.is_set():
+            if self.busy:
                 return "busy"
             self.start(True)
             return "ok"
@@ -257,8 +321,8 @@ class Controller:
             self.mobile_paused = event["mobilePaused"] is True
         for k in PROGRESS:
             n = event.get(k)
-            if type(n) is int and 0 <= n <= 2**53 - 1:
-                self.progress[k] = n
+            if metric(n):
+                self.progress[k] = min(100, n) if k == "percent" else n
         self.publish()
 
     async def execute(self, cfg):
@@ -291,14 +355,16 @@ class Controller:
             async with asyncio.timeout(6 * 3600):
                 async for line in self.child.stdout:
                     update = json.loads(line)
-                    if update.get("final"):
+                    if type(update) is not dict or result is not None:
+                        raise ValueError("Unexpected worker stream")
+                    if update.get("final") is True:
                         result = update
                     else:
                         self.record(update)
                 rc = await self.child.wait()
             if result and rc == 0:
                 reason = result.get("reason", "unknown")
-                if reason and reason not in REASONS:
+                if type(reason) is not str or (reason and reason not in REASONS):
                     reason = "unknown"
             elif not self.cancel_reason:
                 print("Vault worker ended without a result, exit", rc)
@@ -336,7 +402,9 @@ class Controller:
 
     def finish(self, reason, result):
         s = self.s
-        if not reason and not result.get("last"):
+        if result.get("warning") not in (None, "", "stats", "cleanup", "reconnect"):
+            result["warning"] = "unknown"
+        if not reason and not verified_result(result):
             reason = "incomplete"
         if not reason:
             record = result["last"]
@@ -344,7 +412,7 @@ class Controller:
                 entry["id"]: entry["samples"] for entry in s["recent"] if entry.get("samples")
             }
             for entry in result["recent"]:
-                if entry["id"] in checked_samples:
+                if not entry.get("samples") and entry["id"] in checked_samples:
                     entry["samples"] = checked_samples[entry["id"]]
             s.update(
                 last=record,
@@ -416,6 +484,8 @@ class Controller:
         if self.task:
             await self.task
         STATUS.unlink(missing_ok=True)
+        if self.persistence_error:
+            raise RuntimeError("Could not persist backup state")
 
 
 if __name__ == "__main__":

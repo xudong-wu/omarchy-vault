@@ -40,10 +40,27 @@ Column {
     readonly property color buttonInk: luminance(accent)>0.48 ? "#121413" : "#ffffff"
     readonly property int rounding: Math.max(Style.space(4), Math.min(Style.cornerRadius,Style.space(10)))
     readonly property string headline: tr.t("status."+Model.stateKey(dataModel))
-    readonly property int rowCount: page===0 ? 4 : page===1 ? d.recent.length : 4
+    readonly property int rowCount: !ready ? 2 : page===0 ? 4 : page===1 ? d.recent.length : 4
     signal request(string op, string key, var value)
     signal guideRequested()
     signal setupRequested()
+    signal reveal(real top, real bottom)
+
+    function revealCursor() {
+        if (!panelVisible || cursor < 0) return
+        var row
+        if (!ready) row = cursor===0 ? setupButton : retryButton
+        else if (page===0) row = [automaticRow, intervalRow, mobileRow, backupButton][cursor]
+        else if (page===1) row = historyRows.itemAt(cursor)
+        else row = [powerRow, uploadRow, thresholdRow, guideButton][cursor]
+        if (row && row.visible) {
+            var y = row.mapToItem(root, 0, 0).y
+            reveal(y, y + row.height)
+        }
+    }
+    onCursorChanged: Qt.callLater(revealCursor)
+    onExpandedChanged: Qt.callLater(revealCursor)
+    onReadyChanged: { if (!ready) reset() }
     spacing: Style.space(14)
 
     Commons.Translations { id: tr; directory: Qt.resolvedUrl("i18n") }
@@ -68,7 +85,12 @@ Column {
     }
     function luminance(c) { return c.r*0.2126 + c.g*0.7152 + c.b*0.0722 }
     function num(n,dec) { return Commons.I18n.formatNumber(n,dec===undefined?0:dec) }
-    function count(n) { return num(n).replace(/\B(?=(\d{3})+(?!\d))/g,"\u2009") }
+    function count(n) {
+        var digits = num(n)
+        var groups = []
+        for (var i = digits.length; i > 0; i -= 3) groups.unshift(digits.slice(Math.max(0, i-3), i))
+        return groups.join(" ")
+    }
     function bytes(n) {
         if (typeof n!=="number" || n<0) return "—"
         var units=["B","KiB","MiB","GiB","TiB"]
@@ -95,7 +117,7 @@ Column {
         if (!ready) return tr.t("issue.unavailable")
         if (problem) return tr.t("issue.command")
         if (d.warning) return tr.t("issue."+d.warning)
-        if (d.reason && d.reason!=="paused" && (!stopped || d.failed)) return tr.t("issue."+d.reason)
+        if (d.reason && d.reason!=="paused") return tr.t("issue."+d.reason)
         if (d.over) return tr.t("issue.over").arg(num(cfg.alert))
         return ""
     }
@@ -123,17 +145,22 @@ Column {
         choose(k,values[(i+delta+values.length)%values.length])
     }
     function moveCursor(dx,dy) {
-        if (!ready) return
         if (dy!==0) {
             cursor=Math.max(-1, Math.min(rowCount-1, cursor+dy))
             return
         }
+        if (!ready) return
         if (page===0 && cursor===1) step("hours",dx)
         else if(page===2 && (cursor===1 || cursor===2)) step(cursor===1?"limit":"alert",dx)
         else { page=(page+3+dx)%3; cursor=-1 }
     }
     function activate() {
-        if (!ready || cursor<0 || pending) return
+        if (cursor<0 || cursor>=rowCount || pending) return
+        if (!ready) {
+            if (cursor===0) setupRequested()
+            else request("status","",null)
+            return
+        }
         if (page===0) {
             if (cursor===0) choose("enabled",!cfg.enabled)
             if (cursor===1) step("hours",1)
@@ -149,6 +176,7 @@ Column {
         }
     }
     function shortcut(s) {
+        if (!ready) return
         if (["1","2","3"].indexOf(s)>=0) page=Number(s)-1
         else if (s.toLowerCase()==="b" && !activeRun && ready) { page=0; action() }
     }
@@ -345,20 +373,37 @@ Column {
             anchors.verticalCenter: parent.verticalCenter
             spacing: Style.space(4)
             Row {
+                id: route
                 width: parent.width
                 spacing: Style.space(6)
+                readonly property bool configured: !!root.d.source && !!root.d.destination
+                readonly property real room: Math.max(1, width - lock.implicitWidth
+                    - (configured ? arrow.implicitWidth + spacing*3 : spacing))
                 Label {
+                    id: lock
                     text: "󰍁"
                     color: root.quiet
                     font.pixelSize: Style.font.body
                 }
                 Fine {
-                    width: Math.max(1, parent.width - Style.space(30))
+                    id: computer
+                    objectName: "endpoint"
+                    width: Math.min(implicitWidth,route.room - Math.min(route.room/2, target.implicitWidth))
                     font.bold: true
-                    text: root.d.source && root.d.destination
-                          ? (Commons.I18n.rightToLeft ? root.d.destination + "  ←  " + root.d.source
-                                                     : root.d.source + "  →  " + root.d.destination)
-                          : tr.t("name")
+                    text: route.configured ? root.d.source : tr.t("name")
+                }
+                Fine {
+                    id: arrow
+                    visible: route.configured
+                    text: Commons.I18n.rightToLeft ? "←" : "→"
+                }
+                Fine {
+                    id: target
+                    objectName: "endpoint"
+                    width: Math.max(1,Math.min(implicitWidth, route.room - computer.width))
+                    visible: route.configured
+                    font.bold: true
+                    text: root.d.destination || ""
                 }
             }
             Label {
@@ -366,6 +411,8 @@ Column {
                 font.pixelSize: Style.fontPx(1.5)
                 font.bold: true
                 color: root.trouble ? root.critical : root.ink
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: Style.font.body
                 text: root.headline
             }
         }
@@ -381,6 +428,8 @@ Column {
             radius: height/2
             color: root.hair
             visible: root.live || root.p.percent===100
+            Accessible.role: Accessible.ProgressBar
+            Accessible.name: root.headline + " " + root.num(root.p.percent||0) + "%"
             Rectangle {
                 height: parent.height
                 radius: height/2
@@ -461,12 +510,17 @@ Column {
             Row {
                 width: parent.width
                 Label {
-                    width: parent.width*0.57
+                    width: parent.width - fileCount.width - Style.space(4)
                     font.bold: true
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Style.font.bodySmall
                     text: root.d.hasBackup ? tr.t("last").arg(root.when(root.last.end)) : tr.t("noBackup")
                 }
                 Fine {
-                    width: parent.width*0.43
+                    id: fileCount
+                    width: Math.min(implicitWidth,parent.width*0.42)
+                    fontSizeMode: Text.HorizontalFit
+                    minimumPixelSize: Style.font.caption
                     horizontalAlignment: Text.AlignRight
                     text: root.d.hasBackup ? root.files(root.last.files) : ""
                 }
@@ -521,19 +575,22 @@ Column {
             width: parent.width
             spacing: Style.space(6)
             SwitchRow {
+                id: automaticRow
                 option: "enabled"; position: 0
                 title: tr.t("automatic")
                 hint: root.nextText()
             }
-            Choices { option: "hours"; position: 1 }
+            Choices { id: intervalRow; option: "hours"; position: 1 }
         }
         SwitchRow {
+            id: mobileRow
             option: "cellular"; position: 2
             title: tr.t("cellular")
             hint: root.cfg.cellular ? tr.t("cellularOn") : tr.t("cellularOff")
         }
         Press {
             width: parent.width
+            id: backupButton
             enabled: !root.pending && (!root.activeRun || root.canStop)
             focusedRow: root.cursor===3
             label: root.activeRun ? (!root.canStop ? root.headline : root.confirming ? tr.t("confirm") : tr.t("stop"))
@@ -552,17 +609,22 @@ Column {
         Row {
             width: parent.width
             Fine { width: parent.width*0.46; text: tr.tn("snapshots",root.d.count||0).arg(root.count(root.d.count||0)) }
-            Fine { width: parent.width*0.26; horizontalAlignment: Text.AlignRight; text: tr.t("size") }
-            Fine { width: parent.width*0.28; horizontalAlignment: Text.AlignRight; text: tr.t("added") }
+            Fine { width: parent.width*0.26; horizontalAlignment: Text.AlignRight; text: tr.t("shortSize") }
+            Fine { width: parent.width*0.28; horizontalAlignment: Text.AlignRight; text: tr.t("shortAdded") }
         }
         PageRule {}
         Repeater {
+            id: historyRows
             model: root.page===1 ? root.d.recent : []
             delegate: Rectangle {
                 id: snap
                 required property var modelData
                 required property int index
                 readonly property bool opened: root.expanded===index
+                Accessible.role: Accessible.Button
+                Accessible.name: root.when(modelData.start) + " · " + root.bytes(modelData.size)
+                Accessible.description: tr.t("rowDetail").arg(modelData.id).arg(root.files(modelData.files)).arg(root.duration(modelData.end-modelData.start))
+                Accessible.onPressAction: { root.cursor=index; root.activate() }
                 width: parent.width
                 implicitHeight: detail.implicitHeight+Style.space(13)
                 color: opened ? root.highlight : snapMouse.containsMouse ? root.tint : "transparent"
@@ -581,19 +643,21 @@ Column {
                             text: (snap.opened?"󰅀 ":"󰅂 ")+root.when(snap.modelData.start)
                             color: snap.opened ? root.accent : root.ink
                         }
-                        Label { width: parent.width*0.26; horizontalAlignment: Text.AlignRight; text: root.bytes(snap.modelData.size) }
-                        Label { width: parent.width*0.28; horizontalAlignment: Text.AlignRight; text: root.bytes(snap.modelData.added) }
+                        Label { width: parent.width*0.26; fontSizeMode: Text.HorizontalFit; minimumPixelSize: Style.font.caption; horizontalAlignment: Text.AlignRight; text: root.bytes(snap.modelData.size) }
+                        Label { width: parent.width*0.28; fontSizeMode: Text.HorizontalFit; minimumPixelSize: Style.font.caption; horizontalAlignment: Text.AlignRight; text: root.bytes(snap.modelData.added) }
                     }
                     Fine {
                         visible: snap.opened
                         width: parent.width-Style.space(16)
                         anchors.horizontalCenter: parent.horizontalCenter
+                        wrapMode: Text.Wrap; elide: Text.ElideNone
                         text: tr.t("rowDetail").arg(snap.modelData.id).arg(root.files(snap.modelData.files)).arg(root.duration(snap.modelData.end-snap.modelData.start))
                     }
                     Fine {
                         visible: snap.opened
                         width: parent.width-Style.space(16)
                         anchors.horizontalCenter: parent.horizontalCenter
+                        wrapMode: Text.Wrap; elide: Text.ElideNone
                         text: tr.t("delta").arg(root.count(snap.modelData.fresh)).arg(root.count(snap.modelData.changed)).arg(root.count(snap.modelData.unchanged))
                     }
                     Fine {
@@ -601,6 +665,7 @@ Column {
                         width: parent.width-Style.space(16)
                         anchors.horizontalCenter: parent.horizontalCenter
                         color: root.accent
+                        wrapMode: Text.Wrap; elide: Text.ElideNone
                         text: tr.tn("tested",snap.modelData.samples).arg(root.count(snap.modelData.samples))
                     }
                 }
@@ -609,7 +674,7 @@ Column {
                     anchors.fill: parent
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: root.expanded = snap.opened ? -1 : snap.index
+                    onClicked: { root.cursor = snap.index; root.activate() }
                 }
             }
         }
@@ -636,15 +701,16 @@ Column {
         visible: root.ready && root.page===2
         spacing: Style.space(11)
         SwitchRow {
+            id: powerRow
             option: "acOnly"; position: 0
             title: tr.t("power")
             hint: root.cfg.acOnly ? tr.t("acOn") : tr.t("acOff")
         }
         PageRule {}
         Label { text: tr.t("bandwidth"); font.bold: true }
-        Choices { option:"limit"; position:1 }
+        Choices { id: uploadRow; option:"limit"; position:1 }
         Label { text: tr.t("threshold"); font.bold:true }
-        Choices { option:"alert"; position:2 }
+        Choices { id: thresholdRow; option:"alert"; position:2 }
         Fine {
             width: parent.width; wrapMode: Text.Wrap; elide: Text.ElideNone
             text: tr.t("noticeOnly")
@@ -656,6 +722,7 @@ Column {
         }
         Press {
             width: parent.width
+            id: guideButton
             label: tr.t("guide")
             outlined: true
             focusedRow: root.cursor===3
@@ -665,6 +732,8 @@ Column {
     Press {
         visible: !root.ready
         width: parent.width
+        id: setupButton
+        focusedRow: root.cursor===0
         label: tr.t("setup")
         prominent: true
         onActivated: root.setupRequested()
@@ -672,6 +741,8 @@ Column {
     Press {
         visible: !root.ready
         width: parent.width
+        id: retryButton
+        focusedRow: root.cursor===1
         label: tr.t("refresh")
         outlined: true
         onActivated: root.request("status","",null)

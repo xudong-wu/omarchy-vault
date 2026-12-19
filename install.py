@@ -84,6 +84,11 @@ def install_file(path, raw, mode):
             os.fchmod(stream.fileno(), mode)
             os.fsync(stream.fileno())
         os.replace(temp, path)
+        parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
     finally:
         Path(temp).unlink(missing_ok=True)
     if path.read_bytes() != raw:
@@ -234,6 +239,7 @@ def main():
             if (
                 not expected(st.st_mode)
                 or st.st_uid != profile.uid
+                or (path != profile.credentials and (st.st_nlink != 1 or not 0 < st.st_size < 16384))
                 or st.st_mode & 0o077
                 or path.resolve() != path
             ):

@@ -123,5 +123,8 @@
   "tested": {
     "one": "Restored and verified %1 sample file",
     "other": "Restored and verified %1 sample files"
-  }
+  },
+  "status.recorded": "Backup recorded",
+  "shortSize": "Size",
+  "shortAdded": "Added"
 }

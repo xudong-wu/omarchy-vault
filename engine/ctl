@@ -7,6 +7,8 @@ import socket
 import sys
 from pathlib import Path
 
+RUN = Path("/run/omarchy-vault")
+
 
 def request(args):
     if args in (["start"], ["cancel"], ["status"]):
@@ -38,14 +40,15 @@ def main():
         req = request(sys.argv[1:] or ["status"])
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(4)
-            sock.connect("/run/omarchy-vault/control.sock")
+            sock.connect(str(RUN / "control.sock"))
             sock.sendall(json.dumps(req).encode() + b"\n")
-            result = sock.makefile("rb").readline(48)
+            with sock.makefile("rb") as reply:
+                result = reply.readline(48)
             if result != b"ok\n":
                 print("busy" if result == b"busy\n" else "invalid")
                 return 2
         if req["op"] == "status":
-            print(Path("/run/omarchy-vault/status.json").read_text(), end="")
+            print((RUN / "status.json").read_text(), end="")
         else:
             print("ok")
         return 0
