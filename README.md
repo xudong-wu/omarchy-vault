@@ -128,3 +128,7 @@ omarchy agent look plugin "$PWD"
 ```
 
 The Python suite runs unprivileged. It uses a temporary Unix socket and a disposable local Restic repository for two backups and sample restores. The renderer exercises the panel with synthetic data and disconnected controls. Keep real profiles, credentials, backup history and personal screenshots outside the repository.
+
+## License
+
+[MIT](LICENSE) © 2026 xudong-wu.
