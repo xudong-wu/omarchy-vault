@@ -133,9 +133,9 @@ python3 -I -B tests/check.py
 python3 -I -B tests/check.py --render
 ```
 
-The suite starts no network listener. It uses private temporary directories, an isolated Unix socket and disposable repositories with local and SFTP transports. It deliberately attempts a mismatched restore, exercises interruption and rollback, and compares UI settings with the service protocol. A real Quickshell test removes and recreates the status directory to check reconnection after service restarts. The renderer tests keyboard actions and checks for clipped text in 14 states, three languages and two layouts. All published screenshots use synthetic data.
+The suite starts no network listener. It uses private temporary directories, an isolated Unix socket and disposable repositories with local and SFTP transports. It deliberately attempts a mismatched restore, exercises interruption and rollback, and compares UI settings with the service protocol. Real Quickshell tests start with and without a status file, then recreate its directory with a delay before access is granted. They check that the widget reconnects and stops retrying once the file is readable. The renderer tests keyboard actions and checks for clipped text in 14 states, three languages and two layouts. All published screenshots use synthetic data.
 
-After installing both parts from the same version, run the read-only smoke test.
+After installing both parts from the same version, run the read-only smoke test. It checks the installed files, the widget version loaded in memory, the service and the schedule. See [troubleshooting](docs/OPERATIONS.md#troubleshooting) if these disagree.
 
 ```bash
 python3 -I -B tests/check.py --installed

@@ -33,6 +33,7 @@ Treat local status, logs, file names, network details and device names as privat
 | Restore mismatch | Keep the prior verified recovery point. Test an explicit snapshot ID into a new empty directory and investigate the journal before trusting a newer copy. |
 | Cleanup or reconnection warning | Check NetworkManager and the journal. Avoid deleting staging paths by hand. The worker checks its own markers and read-only subvolumes during recovery. |
 | Different service and panel versions | Update both parts from the same reviewed revision, then run the installed checks. |
+| The running widget still reports the previous version | Compare the version in `omarchy-shell xudong.vault status` with `manifest.json`. If the shell kept the old QML after the update, run `omarchy restart shell` while unlocked and repeat the installed checks. This briefly restarts the desktop bar and panels. |
 
 The upload limit is set at the start of a run. The storage alert is a visual warning. Vault never deletes older recovery points. Plan server-side retention and a separate offline or off-site copy.
 
