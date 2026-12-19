@@ -29,7 +29,9 @@ for (const field of ["moduleName", "ipcTarget"]) {
     assert.ok(panel.includes(field + ': "' + manifest.id + '"'))
 }
 assert.ok(panel.includes("StatusFile {"))
-assert.ok(!/Timer\s*\{|Process\s*\{/.test(watcher))
+assert.ok(!/Process\s*\{/.test(watcher))
+assert.ok(watcher.includes("running: root.text.length === 0 && root.retriesLeft > 0"))
+assert.ok(panel.includes('pluginVersion: "' + manifest.version + '"'))
 assert.ok(panel.includes('path: "/run/omarchy-vault/status.json"'))
 assert.ok(panel.includes('["/usr/local/lib/omarchy-vault/ctl"].concat(parts)'))
 assert.ok(!/sh\s+-c|\.run\(|eval\(|createQmlObject/.test(panel + card))

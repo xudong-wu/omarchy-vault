@@ -11,6 +11,7 @@ Panel {
     moduleName: "xudong.vault"
     ipcTarget: "xudong.vault"
     manageIpc: false
+    readonly property string pluginVersion: "0.2.2"
     implicitWidth: button.implicitWidth
     implicitHeight: button.implicitHeight
     property string statusText: source.text
@@ -42,7 +43,7 @@ Panel {
         function settings(): void { root.open(); view.page=2 }
         function status(): string {
             var d=root.info
-            return JSON.stringify({opened:root.opened, page:view.page, status:Model.stateKey(d),
+            return JSON.stringify({version:root.pluginVersion, opened:root.opened, page:view.page, status:Model.stateKey(d),
                        percent:d ? d.progress.percent : 0, updated:d ? d.updated : 0,
                        hours:d ? d.settings.hours : 0, cellular:d ? d.settings.cellular : false,
                        enabled:!!d && d.settings.enabled, snapshot:d && d.hasBackup ? d.last.id : ""})

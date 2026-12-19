@@ -33,7 +33,8 @@ def command(*argv, capture=False, timeout=180):
 
 def installed():
     """Compare the active service, widget and IPC with this checkout without changing a setting."""
-    widget = json.loads((BASE / "manifest.json").read_text())["id"]
+    manifest = json.loads((BASE / "manifest.json").read_text())
+    widget = manifest["id"]
     directory = Path.home() / ".config/omarchy/plugins" / widget
     lib = Path("/usr/local/lib/omarchy-vault")
     for path in (
@@ -66,7 +67,7 @@ def installed():
     for state in ("is-active", "is-enabled"):
         command("systemctl", state, "--quiet", unit, timeout=10)
     # The desktop can briefly be one file-watch notification behind the controller.
-    for _ in range(8):
+    for _ in range(32):
         status = json.loads(command(lib / "ctl", "status", capture=True, timeout=8))
         ui = json.loads(command("omarchy-shell", widget, "status", capture=True, timeout=8))
         if (
@@ -79,6 +80,7 @@ def installed():
         time.sleep(0.15)
     else:
         raise SystemExit("The live panel does not agree with the service")
+    check(ui.get("version") == manifest["version"], "a previous widget version is still loaded")
     check("identity" not in status and "repository_id" not in status, "private fields in status")
     check(status["version"] == 1, "status protocol")
     if status["settings"]["enabled"] and status["last"]:

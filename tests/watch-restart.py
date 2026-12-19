@@ -9,7 +9,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parents[1]
 
 
-def main():
+def exercise(initial):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         cfg = tmp / "qs"
@@ -20,6 +20,9 @@ def main():
         runtime = tmp / "run"
         runtime.mkdir()
         status = runtime / "omarchy-vault/status.json"
+        if initial:
+            status.parent.mkdir()
+            status.write_text("existing")
         qml = r"""
 import QtQuick
 import Quickshell
@@ -27,8 +30,12 @@ ShellRoot {
     id: host
     property var object
     function changed() {
-        console.log("WATCH-"+(object.text || "absent")+"-END")
-        if (object.text==="finish") Qt.quit()
+        Qt.callLater(function() {
+            if (object.text && (object.reconnect.running || object.recovery.active))
+                console.log("Unexpected polling while healthy")
+            console.log("WATCH-"+(object.text || "absent")+"-END")
+            if (object.text==="finish") Qt.quit()
+        })
     }
     Component.onCompleted: {
         var component = Qt.createComponent("@COMPONENT@")
@@ -81,21 +88,31 @@ ShellRoot {
                 wait(value)
 
             try:
-                wait("absent")
-                status.parent.mkdir()
-                time.sleep(0.2)
+                if initial:
+                    wait("existing")
+                else:
+                    wait("absent")
+                    status.parent.mkdir()
+                    time.sleep(0.2)
                 write("first")
                 write("second")
-                status.unlink()
-                status.parent.rmdir()
-                wait("absent", 2)
+
+                def remove_status(directory=False):
+                    events = log.read_text().count("WATCH-absent-END")
+                    status.unlink()
+                    if directory:
+                        status.parent.rmdir()
+                    wait("absent", events + 1)
+
+                remove_status(directory=True)
                 time.sleep(0.25)
-                status.parent.mkdir()
-                time.sleep(0.25)
+                # systemd creates a root-only directory before the controller grants its group access.
+                status.parent.mkdir(mode=0o000)
+                time.sleep(0.6)
+                status.parent.chmod(0o750)
                 write("restarted")
                 write("updated")
-                status.unlink()
-                wait("absent", 3)
+                remove_status()
                 write("finish")
                 if proc.wait(timeout=4):
                     raise AssertionError(log.read_text()[-1600:])
@@ -103,6 +120,7 @@ ShellRoot {
                 if any(
                     word in text
                     for word in (
+                        "Unexpected polling",
                         "ReferenceError",
                         "TypeError",
                         "Binding loop",
@@ -111,9 +129,8 @@ ShellRoot {
                     )
                 ):
                     raise AssertionError(text[-2000:])
-                print(
-                    "Live Quickshell file watcher passed cold start, atomic replacement, directory recreation and reattachment."
-                )
+                mode = "existing status" if initial else "cold start"
+                print(f"Live Quickshell watcher passed {mode}, atomic writes and service restart.")
             finally:
                 if proc.poll() is None:
                     proc.terminate()
@@ -121,4 +138,5 @@ ShellRoot {
 
 
 if __name__ == "__main__":
-    main()
+    exercise(initial=False)
+    exercise(initial=True)
