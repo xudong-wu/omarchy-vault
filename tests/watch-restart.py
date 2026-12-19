@@ -42,9 +42,13 @@ ShellRoot {
         if (component.status!==Component.Ready) { console.log("ERROR",component.errorString()); Qt.quit(); return }
         object=component.createObject(host, {path:"@STATUS@"})
         object.textChanged.connect(changed)
+        object.reconnect.runningChanged.connect(function() {
+            if (!object.reconnect.running && !object.text)
+                console.log("WATCH-retries-ended-END")
+        })
         Qt.callLater(changed)
     }
-    Timer { interval: 20000; running: true; onTriggered: Qt.quit() }
+    Timer { interval: 40000; running: true; onTriggered: Qt.quit() }
 }
 """.replace("@COMPONENT@", (BASE / "StatusFile.qml").as_uri()).replace("@STATUS@", str(status))
         (cfg / "shell.qml").write_text(qml)
@@ -70,8 +74,8 @@ ShellRoot {
                 stdin=subprocess.DEVNULL,
             )
 
-            def wait(value, occurrence=1):
-                deadline = time.monotonic() + 5
+            def wait(value, occurrence=1, timeout=5):
+                deadline = time.monotonic() + timeout
                 while time.monotonic() < deadline:
                     text = log.read_text(errors="replace")
                     if text.count("WATCH-" + value + "-END") >= occurrence:
@@ -105,7 +109,11 @@ ShellRoot {
                     wait("absent", events + 1)
 
                 remove_status(directory=True)
-                time.sleep(0.25)
+                if initial:
+                    # A long outage must stop the timer and still recover on a directory event.
+                    wait("retries-ended", timeout=27)
+                else:
+                    time.sleep(0.25)
                 # systemd creates a root-only directory before the controller grants its group access.
                 status.parent.mkdir(mode=0o000)
                 time.sleep(0.6)
@@ -129,7 +137,7 @@ ShellRoot {
                     )
                 ):
                     raise AssertionError(text[-2000:])
-                mode = "existing status" if initial else "cold start"
+                mode = "existing status and extended outage" if initial else "cold start"
                 print(f"Live Quickshell watcher passed {mode}, atomic writes and service restart.")
             finally:
                 if proc.poll() is None:

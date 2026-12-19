@@ -121,7 +121,7 @@ def main():
     command(*PYTHON, "-m", "unittest", "discover", "-s", "tests")
     if args.render:
         check(shutil.which("quickshell"), "missing quickshell")
-        command(*PYTHON, "tests/watch-restart.py", timeout=30)
+        command(*PYTHON, "tests/watch-restart.py", timeout=55)
         for options in ([], ["--theme", "tokyo-night", "--compact"]):
             command(*PYTHON, "tests/render.py", *options, "en", "ja", "zh-CN")
     print("Offline checks passed.")
