@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parents[1]
@@ -38,6 +39,7 @@ def installed():
     for path in (
         "manifest.json",
         "PanelEntry.qml",
+        "StatusFile.qml",
         "BackupCard.qml",
         "Model.js",
         "i18n/en.json",
@@ -64,15 +66,17 @@ def installed():
     for state in ("is-active", "is-enabled"):
         command("systemctl", state, "--quiet", unit, timeout=10)
     # The desktop can briefly be one file-watch notification behind the controller.
-    for _ in range(3):
+    for _ in range(8):
         status = json.loads(command(lib / "ctl", "status", capture=True, timeout=8))
         ui = json.loads(command("omarchy-shell", widget, "status", capture=True, timeout=8))
         if (
             all(status["settings"][key] == ui.get(key) for key in ("enabled", "hours", "cellular"))
             and ui.get("snapshot") == ((status.get("last") or {}).get("id") or "")[:8]
             and ui.get("status") != "unavailable"
+            and abs(ui.get("updated", 0) - status["updated"]) <= (3 if status["running"] else 0)
         ):
             break
+        time.sleep(0.15)
     else:
         raise SystemExit("The live panel does not agree with the service")
     check("identity" not in status and "repository_id" not in status, "private fields in status")
@@ -115,6 +119,7 @@ def main():
     command(*PYTHON, "-m", "unittest", "discover", "-s", "tests")
     if args.render:
         check(shutil.which("quickshell"), "missing quickshell")
+        command(*PYTHON, "tests/watch-restart.py", timeout=30)
         for options in ([], ["--theme", "tokyo-night", "--compact"]):
             command(*PYTHON, "tests/render.py", *options, "en", "ja", "zh-CN")
     print("Offline checks passed.")

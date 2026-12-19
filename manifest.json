@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "xudong.vault",
   "name": "Omarchy Vault",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "author": "xudong-wu",
   "description": "Verified Restic backups for Omarchy with live progress, history and network controls.",
   "kinds": [

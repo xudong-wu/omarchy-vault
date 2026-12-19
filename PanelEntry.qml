@@ -30,7 +30,7 @@ Panel {
                      : info.waiting ? Util.mix(root.barForeground, Commons.Color.warning, 0.35) : root.barForeground
 
     Commons.Translations { id: tr; directory: Qt.resolvedUrl("i18n") }
-    Commons.WatchedFile { id: source; path: "/run/omarchy-vault/status.json" }
+    StatusFile { id: source; path: "/run/omarchy-vault/status.json" }
     Commons.ShellIpc {
         target: root.ipcTarget
         function show(): void { root.open() }

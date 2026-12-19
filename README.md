@@ -133,7 +133,7 @@ python3 -I -B tests/check.py
 python3 -I -B tests/check.py --render
 ```
 
-The suite starts no network listener. It uses private temporary directories, an isolated Unix socket and disposable repositories with local and SFTP transports. It deliberately attempts a mismatched restore, exercises interruption and rollback, and compares UI settings with the service protocol. The renderer tests keyboard actions and checks for clipped text in 14 states, three languages and two layouts. All published screenshots use synthetic data.
+The suite starts no network listener. It uses private temporary directories, an isolated Unix socket and disposable repositories with local and SFTP transports. It deliberately attempts a mismatched restore, exercises interruption and rollback, and compares UI settings with the service protocol. A real Quickshell test removes and recreates the status directory to check reconnection after service restarts. The renderer tests keyboard actions and checks for clipped text in 14 states, three languages and two layouts. All published screenshots use synthetic data.
 
 After installing both parts from the same version, run the read-only smoke test.
 
